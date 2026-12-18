@@ -1,0 +1,69 @@
+-- A toy model of Rabbithole's read rule for a scholar's record (convex/lib/access.ts),
+-- written to learn AnTT. It is not the real rule: memberships, roles and suspension only.
+
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb
+from std.Bool use Bool, cond, false, true
+from std.List use List, [], ◌∷◌
+from std.Path use ◌≡◌
+
+data Role : Type 0 where
+  scholar : Role
+  staff : Role
+  platform : Role
+
+record Caller : Type 0 where
+  role : Role
+  id : ℕ
+  schools : List ℕ
+  suspended : Bool
+
+record Scholar : Type 0 where
+  sid : ℕ
+  school : ℕ
+
+member : ℕ → List ℕ → Bool
+member _ [] = false
+member i (j ∷ js) = cond (eqb i j) true (member i js)
+
+without : ℕ → List ℕ → List ℕ
+without _ [] = []
+without s (j ∷ js) = cond (eqb s j) (without s js) (j ∷ without s js)
+
+can_read : Caller → Scholar → Bool
+can_read c t = elim c.role [
+  | scholar ↦ eqb c.id t.sid
+  | staff ↦ cond c.suspended false (member t.school c.schools)
+  | platform ↦ true
+]
+
+-- Staff reach a scholar only through a membership at the scholar's school.
+isolation : (c : Caller) (t : Scholar)
+    → c.role ≡ staff
+    → can_read c t ≡ true
+    → member t.school c.schools ≡ true
+unfolding can_read
+isolation c t r ok = grind_qf
+
+-- A scholar reads only their own record.
+self_only : (c : Caller) (t : Scholar) → c.role ≡ scholar → can_read c t ≡ true → c.id ≡ t.sid
+unfolding can_read
+self_only c t r ok = grind_qf
+
+-- A suspended staff account reads nothing.
+suspended_reads_nothing :
+    (c : Caller) (t : Scholar) → c.role ≡ staff → c.suspended ≡ true → can_read c t ≡ false
+unfolding can_read
+suspended_reads_nothing c t r s = grind_qf
+
+-- Ending a membership never grants a read.
+member-without : (i s : ℕ) (js : List ℕ) → member i (without s js) ≡ true → member i js ≡ true
+unfolding member without
+member-without i s [] h = h
+member-without i s (j ∷ js) h = grind_qf (member-without i s js)
+
+revoke_is_monotone : (c : Caller) (t : Scholar) (s : ℕ)
+    → can_read (record c { schools = without s c.schools }) t ≡ true
+    → can_read c t ≡ true
+unfolding can_read
+revoke_is_monotone c t s h = grind_qf (member-without t.school s c.schools)

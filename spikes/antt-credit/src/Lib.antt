@@ -1,0 +1,153 @@
+-- A model of `ancestorWeights` (rabbithole convex/lib/practice/implicitCredit.ts) over native ℕ.
+-- Weights are in thousandths: 1000 = 1.0, the floor 0.1 is 100.
+
+from Prim.Native.Nat use suc, zero, ℕ, min, ◌*◌, ◌/◌, ◌≤◌
+from native.Bool use eqb, leb, ltb
+from native.Nat use div-le_of_le-mul, mul-le-mul
+from std.Bool use Bool, cond, not, true, ◌&&◌
+from std.List use List, Mem, [], eq-or-mem_of_mem-cons, not-mem-nil, ◌∷◌
+from std.Logic use ◌≢◌
+use std.Logic.Or
+from std.Path use refl, ◌≡◌
+
+-- ── The model ─────────────────────────────────────────────────────────────
+
+record Edge : Type 0 where
+  pre : ℕ
+  dep : ℕ
+  w : ℕ
+
+clamp : ℕ → ℕ
+clamp w = cond (eqb w 0) 500 (min w 1000)
+
+step : ℕ → ℕ → ℕ
+step wt w = wt * clamp w / 1000
+
+lookup : ℕ → List (ℕ × ℕ) → ℕ
+lookup k [] = 0
+lookup k (q ∷ qs) = cond (eqb k q.0) q.1 (lookup k qs)
+
+set : ℕ → ℕ → List (ℕ × ℕ) → List (ℕ × ℕ)
+set k v [] = (k, v) ∷ []
+set k v (q ∷ qs) = cond (eqb k q.0) ((k, v) ∷ qs) (q ∷ set k v qs)
+
+relax1 : ℕ → ℕ → ℕ → Edge → List (ℕ × ℕ) × List (ℕ × ℕ) → List (ℕ × ℕ) × List (ℕ × ℕ)
+relax1 s n wt e σ =
+  cond (eqb e.dep n)
+    (cond (eqb e.pre s) σ
+      (cond (ltb (step wt e.w) 100) σ
+        (cond (ltb (lookup e.pre σ.0) (step wt e.w))
+          (set e.pre (step wt e.w) σ.0, (e.pre, step wt e.w) ∷ σ.1)
+          σ)))
+    σ
+
+-- The inner `for` over the prerequisite edges of `n`, in edge order.
+relax : ℕ → ℕ → ℕ → List Edge → List (ℕ × ℕ) × List (ℕ × ℕ) → List (ℕ × ℕ) × List (ℕ × ℕ)
+relax s n wt [] σ = σ
+relax s n wt (e ∷ es) σ = relax s n wt es (relax1 s n wt e σ)
+
+-- The `while` loop: pop, skip a stale entry, relax. `fuel` only cuts the loop short.
+loop : ℕ → ℕ → List Edge → List (ℕ × ℕ) → List (ℕ × ℕ) → List (ℕ × ℕ)
+loop zero s es best st = best
+loop (suc f) s es best [] = best
+loop (suc f) s es best (top ∷ rest) =
+  cond (not (eqb top.0 s) && ltb top.1 (lookup top.0 best))
+    (loop f s es best rest)
+    (loop f s es (relax s top.0 top.1 es (best, rest)).0 (relax s top.0 top.1 es (best, rest)).1)
+
+ancestor_weights : ℕ → ℕ → List Edge → List (ℕ × ℕ)
+ancestor_weights fuel s es = loop fuel s es [] ((s, 1000) ∷ [])
+
+-- ── Invariants, as the code's own tests ───────────────────────────────────
+
+okb : ℕ → ℕ × ℕ → Bool
+okb s q = not (eqb q.0 s) && (not (ltb q.1 100) && leb q.1 1000)
+
+allok : ℕ → List (ℕ × ℕ) → Bool
+allok s [] = true
+allok s (q ∷ qs) = okb s q && allok s qs
+
+stackok : List (ℕ × ℕ) → Bool
+stackok [] = true
+stackok (q ∷ qs) = leb q.1 1000 && stackok qs
+
+inv : ℕ → List (ℕ × ℕ) × List (ℕ × ℕ) → Bool
+inv s σ = allok s σ.0 && stackok σ.1
+
+-- ── Lemmas ────────────────────────────────────────────────────────────────
+
+clamp_le : (w : ℕ) → clamp w ≤ 1000
+unfolding clamp
+clamp_le w = grind
+
+step_le : (wt w : ℕ) → wt ≤ 1000 → step wt w ≤ 1000
+unfolding step
+step_le wt w h = div-le_of_le-mul 1000 (mul-le-mul h (clamp_le w))
+
+allok-set : (s k v : ℕ) (l : List (ℕ × ℕ)) → allok s l ≡ true → okb s (k, v) ≡ true → allok s (set k v l) ≡ true
+unfolding allok set
+allok-set s k v [] h o = grind_qf
+allok-set s k v (q ∷ qs) h o = grind_qf (allok-set s k v qs)
+
+relax1_inv : (s n wt : ℕ) (e : Edge) (σ : List (ℕ × ℕ) × List (ℕ × ℕ))
+    → leb wt 1000 ≡ true → inv s σ ≡ true → inv s (relax1 s n wt e σ) ≡ true
+unfolding relax1 inv stackok okb
+relax1_inv s n wt e σ hw h = grind_qf (step_le wt e.w (grind), allok-set s e.pre (step wt e.w) σ.0)
+
+relax_inv : (s n wt : ℕ) (es : List Edge) (σ : List (ℕ × ℕ) × List (ℕ × ℕ))
+    → leb wt 1000 ≡ true → inv s σ ≡ true → inv s (relax s n wt es σ) ≡ true
+unfolding relax
+relax_inv s n wt [] σ hw h = h
+relax_inv s n wt (e ∷ es) σ hw h = relax_inv s n wt es (relax1 s n wt e σ) hw (relax1_inv s n wt e σ hw h)
+
+loop_inv : (f s : ℕ) (es : List Edge) (best st : List (ℕ × ℕ))
+    → allok s best ≡ true → stackok st ≡ true → allok s (loop f s es best st) ≡ true
+unfolding loop stackok inv
+loop_inv zero s es best st hb hs = hb
+loop_inv (suc f) s es best [] hb hs = hb
+loop_inv (suc f) s es best (top ∷ rest) hb hs =
+  grind_qf (loop_inv f s es best rest hb (grind_qf),
+    loop_inv f s es (relax s top.0 top.1 es (best, rest)).0 (relax s top.0 top.1 es (best, rest)).1
+      (grind_qf (relax_inv s top.0 top.1 es (best, rest) (grind_qf) (grind_qf)))
+      (grind_qf (relax_inv s top.0 top.1 es (best, rest) (grind_qf) (grind_qf))))
+
+result_ok : (fuel s : ℕ) (es : List Edge) → allok s (ancestor_weights fuel s es) ≡ true
+unfolding ancestor_weights stackok allok
+result_ok fuel s es = loop_inv fuel s es [] ((s, 1000) ∷ []) refl refl
+
+-- From the Boolean invariant to membership (std.List.Mem, the truncated proposition).
+allok-mem : (s : ℕ) (p : ℕ × ℕ) (l : List (ℕ × ℕ)) → allok s l ≡ true → Mem p l → okb s p ≡ true
+unfolding allok
+allok-mem s p [] h m = absurd (not-mem-nil m)
+allok-mem s p (q ∷ qs) h m =
+  Or.elim hlevel (eq-or-mem_of_mem-cons m) (λ e. rw e (grind_qf)) (λ m'. allok-mem s p qs (grind_qf) m')
+
+-- ── The three theorems ────────────────────────────────────────────────────
+
+-- T1: the answered skill is never credited.
+never_self : (fuel s : ℕ) (es : List Edge) (p : ℕ × ℕ) → Mem p (ancestor_weights fuel s es) → p.0 ≢ s
+unfolding okb
+never_self fuel s es p m = grind_qf (allok-mem s p (ancestor_weights fuel s es) (result_ok fuel s es) m)
+
+-- T2: every credited weight is at least the floor.
+above_floor : (fuel s : ℕ) (es : List Edge) (p : ℕ × ℕ) → Mem p (ancestor_weights fuel s es) → 100 ≤ p.1
+unfolding okb
+above_floor fuel s es p m = grind_qf (allok-mem s p (ancestor_weights fuel s es) (result_ok fuel s es) m)
+
+-- T3: every credited weight is at most 1.0.
+at_most_one : (fuel s : ℕ) (es : List Edge) (p : ℕ × ℕ) → Mem p (ancestor_weights fuel s es) → p.1 ≤ 1000
+unfolding okb
+at_most_one fuel s es p m = grind_qf (allok-mem s p (ancestor_weights fuel s es) (result_ok fuel s es) m)
+
+-- ── A run, to see the model compute ───────────────────────────────────────
+-- 1 builds on 2 (no weight: 0.5) and on 3 (0.2); 2 builds on 3 (0.8); 3 builds on 1 (a cycle
+-- back to the answered skill) and on 4 (0.1, pruned: 0.4 × 0.1 < 0.1).
+sample : List Edge
+sample =
+  record { pre = 2; dep = 1; w = 0 } ∷ record { pre = 3; dep = 1; w = 200 }
+    ∷ record { pre = 3; dep = 2; w = 800 } ∷ record { pre = 1; dep = 3; w = 1000 }
+    ∷ record { pre = 4; dep = 3; w = 100 } ∷ []
+
+sample_run : ancestor_weights 10 1 sample ≡ (2, 500) ∷ (3, 400) ∷ []
+unfolding ancestor_weights loop relax relax1 step clamp lookup set sample
+sample_run = refl

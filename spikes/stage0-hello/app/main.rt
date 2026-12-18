@@ -1,0 +1,32 @@
+// A core-only Rattle program for stage 0, which builds it with AnTT alone and checks no contracts.
+// It mirrors the toy read rule in ../antt-tenancy, and returns 7 when all three checks hold.
+
+const STAFF: u8 = 1;
+
+fn member(school: u32, schools: &[u32]) -> bool {
+    for &s in schools {
+        if s == school {
+            return true;
+        }
+    }
+    false
+}
+
+fn can_read(role: u8, suspended: bool, schools: &[u32], home: u32) -> bool {
+    if role == STAFF { !suspended && member(home, schools) } else { false }
+}
+
+fn main() -> u8 {
+    let schools = [3u32, 7, 11];
+    let mut score = 0u8;
+    if can_read(STAFF, false, &schools, 7) {
+        score += 1;
+    }
+    if !can_read(STAFF, false, &schools, 8) {
+        score += 2;
+    }
+    if !can_read(STAFF, true, &schools, 7) {
+        score += 4;
+    }
+    score
+}
